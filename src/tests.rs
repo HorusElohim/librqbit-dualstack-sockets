@@ -459,3 +459,45 @@ async fn test_tcp_from_fd_wrong_socket() {
         "should not convert a UDP socket into a TCP listener",
     );
 }
+
+fn udp_bind_error_kind(addr: SocketAddr, opts: BindOpts) -> Option<std::io::ErrorKind> {
+    match UdpSocket::bind_udp(addr, opts) {
+        Ok(_) => None,
+        Err(crate::Error::Bind(e)) => Some(e.kind()),
+        Err(e) => panic!("unexpected error binding {addr}: {e:#}"),
+    }
+}
+
+// A unicast UDP port has one owner. Linux lets two SO_REUSEADDR sockets
+// share a UDP port and splits datagrams between them, so the second bind
+// must fail here exactly as it does on macOS and Windows.
+#[tokio::test]
+async fn test_udp_port_held_by_another_socket_is_in_use() {
+    setup_test_logging();
+    for (addr, request_dualstack) in [(ipv6_unspecified(), true), (ipv4_localhost(), false)] {
+        let opts = BindOpts {
+            request_dualstack,
+            ..Default::default()
+        };
+        let owner = UdpSocket::bind_udp(addr, opts).unwrap();
+        assert_eq!(
+            udp_bind_error_kind(owner.bind_addr(), opts),
+            Some(std::io::ErrorKind::AddrInUse),
+            "{} was bound twice",
+            owner.bind_addr()
+        );
+    }
+}
+
+// Callers that ask to share a UDP port, like multicast discovery, still can.
+#[cfg(not(windows))]
+#[tokio::test]
+async fn test_udp_port_is_shared_when_reuseport_is_requested() {
+    setup_test_logging();
+    let opts = BindOpts {
+        reuseport: true,
+        ..Default::default()
+    };
+    let owner = UdpSocket::bind_udp(ipv4_localhost(), opts).unwrap();
+    assert_eq!(udp_bind_error_kind(owner.bind_addr(), opts), None);
+}
