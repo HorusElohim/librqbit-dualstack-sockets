@@ -137,14 +137,9 @@ impl MaybeDualstackSocket<Socket> {
             );
         }
 
-        #[cfg(not(windows))]
-        {
-            socket
-                .set_reuse_address(true)
-                .map_err(Error::ReuseAddress)?;
-        }
-
-        #[cfg(windows)]
+        // SO_REUSEADDR lets a TCP listener rebind past TIME_WAIT. On Linux it
+        // also lets two UDP sockets share one port, so a unicast UDP socket
+        // only shares its port when the caller asks for reuseport.
         if opts.reuseport || !is_udp {
             socket
                 .set_reuse_address(true)
